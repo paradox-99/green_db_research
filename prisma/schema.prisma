@@ -1,0 +1,96 @@
+generator client {
+  provider        = "prisma-client-js"
+  output          = "../src/generated/prisma"
+  previewFeatures = ["partialIndexes"]
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+model experiment_sessions {
+  id           Int       @id @default(autoincrement())
+  session_name String?   @db.VarChar(100)
+  cpu_model    String?   @db.VarChar(100)
+  ram_gb       Int?
+  os_version   String?   @db.VarChar(50)
+  pg_version   String?   @db.VarChar(20)
+  dataset_size Int?
+  notes        String?
+  started_at   DateTime? @default(now()) @db.Timestamp(6)
+  completed_at DateTime? @db.Timestamp(6)
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model query_log {
+  id                  Int       @id @default(autoincrement())
+  test_case           String    @db.VarChar(10)
+  method              String    @db.VarChar(10)
+  run_number          Int
+  cache_state         String    @db.VarChar(10)
+  index_present       Boolean   @default(true)
+  execution_ms        Float
+  cpu_percent         Float?
+  rows_returned       Int?
+  p_idle_watts        Float?
+  p_max_watts         Float?
+  p_active_watts      Float?
+  estimated_joules    Float?
+  rapl_joules         Float?
+  rapl_deviation_pct  Float?
+  co2_grams_per_query Float?
+  generated_sql       String?
+  postgres_version    String?   @db.VarChar(100)
+  postgis_version     String?   @db.VarChar(100)
+  dataset_size        Int?
+  timestamp           DateTime? @default(now()) @db.Timestamp(6)
+  environment         String?   @default("local_intel") @db.VarChar(20)
+  cache_hit           Boolean?  @default(false)
+
+  @@index([test_case, method], map: "idx_query_log_test_method")
+  @@index([timestamp(sort: Desc)], map: "idx_query_log_timestamp")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model spatial_ref_sys {
+  srid      Int     @id
+  auth_name String? @db.VarChar(256)
+  auth_srid Int?
+  srtext    String? @db.VarChar(2048)
+  proj4text String? @db.VarChar(2048)
+}
+
+model users {
+  id         Int                     @id @default(autoincrement())
+  user_code  String                  @unique @db.VarChar(20)
+  location   Unsupported("geometry")
+  created_at DateTime?               @default(now()) @db.Timestamp(6)
+
+  @@index([location], map: "idx_users_location", type: Gist)
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model vehicles {
+  id           Int                     @id @default(autoincrement())
+  vehicle_code String                  @unique @db.VarChar(20)
+  vehicle_type String                  @db.VarChar(10)
+  status       String                  @default("available") @db.VarChar(10)
+  location     Unsupported("geometry")
+  created_at   DateTime?               @default(now()) @db.Timestamp(6)
+  updated_at   DateTime?               @default(now()) @db.Timestamp(6)
+
+  @@index([location], map: "idx_vehicles_location", type: Gist)
+  @@index([vehicle_type], map: "idx_vehicles_type")
+  @@index([location], map: "idx_vehicles_location_status", type: Gist, where: raw("((status)::text = 'available'::text)"))
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model zones {
+  id         Int                     @id @default(autoincrement())
+  zone_name  String                  @unique @db.VarChar(50)
+  zone_type  String                  @db.VarChar(20)
+  boundary   Unsupported("geometry")
+  created_at DateTime?               @default(now()) @db.Timestamp(6)
+
+  @@index([boundary], map: "idx_zones_boundary", type: Gist)
+}
