@@ -6,9 +6,31 @@ import * as dotenv from 'dotenv';
 dotenv.config();
 
 // ── Constants ─────────────────────────────────────────────────
-export const P_IDLE_WATTS = parseFloat(process.env.P_IDLE_WATTS || '5');
-export const P_MAX_WATTS  = parseFloat(process.env.P_MAX_WATTS  || '25');
 export const ENVIRONMENT  = process.env.ENVIRONMENT || 'local_intel';
+
+// ── AWS instance power profiles (estimated TDP, no spec-sheet idle/max published) ──
+function getAWSInstanceWatts(): { idle: number; max: number } {
+  const instanceType = process.env.AWS_INSTANCE_TYPE || 'm7i-flex.large';
+  const profiles: Record<string, { idle: number; max: number }> = {
+    't3.micro':       { idle: 1.5, max: 5  },
+    't3.small':       { idle: 2,   max: 7  },
+    't3.medium':      { idle: 3,   max: 10 },
+    't3.large':       { idle: 5,   max: 15 },
+    'm5.large':       { idle: 5,   max: 20 },
+    'c5.large':       { idle: 4,   max: 16 },
+    'm7i-flex.large': { idle: 4,   max: 18 },   // Sapphire Rapids, 2 vCPU
+  };
+  return profiles[instanceType] || { idle: 4, max: 18 };
+}
+
+export const P_IDLE_WATTS = ENVIRONMENT === 'aws_cloud'
+  ? getAWSInstanceWatts().idle
+  : parseFloat(process.env.P_IDLE_WATTS || '5');
+
+export const P_MAX_WATTS = ENVIRONMENT === 'aws_cloud'
+  ? getAWSInstanceWatts().max
+  : parseFloat(process.env.P_MAX_WATTS || '25');
+
 
 // Bangladesh grid carbon intensity (gCO2/kWh)
 const CARBON_INTENSITY_BANGLADESH = 612;
