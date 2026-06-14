@@ -6,19 +6,19 @@ import * as dotenv from 'dotenv';
 dotenv.config();
 
 // ── Constants ─────────────────────────────────────────────────
-export const ENVIRONMENT  = process.env.ENVIRONMENT || 'local_intel';
+export const ENVIRONMENT = process.env.ENVIRONMENT || 'local_intel';
 
 // ── AWS instance power profiles (estimated TDP, no spec-sheet idle/max published) ──
 function getAWSInstanceWatts(): { idle: number; max: number } {
   const instanceType = process.env.AWS_INSTANCE_TYPE || 'm7i-flex.large';
   const profiles: Record<string, { idle: number; max: number }> = {
-    't3.micro':       { idle: 1.5, max: 5  },
-    't3.small':       { idle: 2,   max: 7  },
-    't3.medium':      { idle: 3,   max: 10 },
-    't3.large':       { idle: 5,   max: 15 },
-    'm5.large':       { idle: 5,   max: 20 },
-    'c5.large':       { idle: 4,   max: 16 },
-    'm7i-flex.large': { idle: 4,   max: 18 },   // Sapphire Rapids, 2 vCPU
+    't3.micro': { idle: 1.5, max: 5 },
+    't3.small': { idle: 2, max: 7 },
+    't3.medium': { idle: 3, max: 10 },
+    't3.large': { idle: 5, max: 15 },
+    'm5.large': { idle: 5, max: 20 },
+    'c5.large': { idle: 4, max: 16 },
+    'm7i-flex.large': { idle: 4, max: 18 },   // Sapphire Rapids, 2 vCPU
   };
   return profiles[instanceType] || { idle: 4, max: 18 };
 }
@@ -37,23 +37,23 @@ const CARBON_INTENSITY_BANGLADESH = 612;
 
 // ── Types ─────────────────────────────────────────────────────
 export interface EnergyReading {
-  executionMs:       number;
-  cpuPercent:        number;
-  pActiveWatts:      number;
-  estimatedJoules:   number;
-  raplJoules:        number | null;
-  raplDeviationPct:  number | null;
-  co2GramsPerQuery:  number;
-  rowsReturned:      number;
-  generatedSql:      string;
+  executionMs: number;
+  cpuPercent: number;
+  pActiveWatts: number;
+  estimatedJoules: number;
+  raplJoules: number | null;
+  raplDeviationPct: number | null;
+  co2GramsPerQuery: number;
+  rowsReturned: number;
+  generatedSql: string;
 }
 
 export interface ExperimentParams {
-  testCase:      string;
-  method:        string;
-  cacheState:    'COLD' | 'WARM';
-  indexPresent:  boolean;
-  runNumber:     number;
+  testCase: string;
+  method: string;
+  cacheState: 'COLD' | 'WARM';
+  indexPresent: boolean;
+  runNumber: number;
 }
 
 // ── RAPL paths ────────────────────────────────────────────────
@@ -93,6 +93,25 @@ export function readRaplMicrojoules(): number | null {
 
 // ── CPU Usage Reader ──────────────────────────────────────────
 export function getCpuPercent(): number {
+  // ── macOS (Mac mini): /proc doesn't exist; parse `top` instead ──
+  if (ENVIRONMENT === 'local_mac') {
+    try {
+      // -l 2 takes two samples; the 1st is a since-boot average (discard),
+      // the 2nd is the live reading. -n 0 -s 1 keeps it light and ~1s apart.
+      const out = execSync("top -l 2 -n 0 -s 1 | grep 'CPU usage'", { encoding: 'utf8' });
+      const lines = out.trim().split('\n');
+      const last = lines[lines.length - 1];   // second sample
+      // format: "CPU usage: 6.25% user, 12.50% sys, 81.25% idle"
+      const m = last.match(/([\d.]+)%\s*idle/);
+      if (!m) return 50;
+      const idle = parseFloat(m[1]);
+      return parseFloat((100 - idle).toFixed(2));
+    } catch {
+      return 50; // fallback estimate
+    }
+  }
+
+  // ── Linux (local_intel, aws_cloud): read /proc/stat ──
   try {
     // Read /proc/stat for accurate CPU usage
     const stat1 = fs.readFileSync('/proc/stat', 'utf8')
@@ -106,12 +125,12 @@ export function getCpuPercent(): number {
       .split('\n')[0].split(' ').filter(Boolean).slice(1)
       .map(Number);
 
-    const idle1  = stat1[3];
-    const idle2  = stat2[3];
+    const idle1 = stat1[3];
+    const idle2 = stat2[3];
     const total1 = stat1.reduce((a, b) => a + b, 0);
     const total2 = stat2.reduce((a, b) => a + b, 0);
 
-    const idleDelta  = idle2  - idle1;
+    const idleDelta = idle2 - idle1;
     const totalDelta = total2 - total1;
 
     return parseFloat(
@@ -130,12 +149,15 @@ export async function flushCache(): Promise<void> {
     await pool.query('SELECT pg_stat_reset()');
 
     // Drop OS page cache (requires sudo)
+    // inside flushCache(), replace the OS-cache section:
     try {
-      execSync('sync && echo 3 | sudo tee /proc/sys/vm/drop_caches',
-        { stdio: 'ignore' });
+      if (ENVIRONMENT === 'local_mac') {
+        execSync('sync && purge', { stdio: 'ignore' });   // macOS
+      } else {
+        execSync('sync && echo 3 | sudo tee /proc/sys/vm/drop_caches', { stdio: 'ignore' });
+      }
     } catch {
-      // If sudo not available, just discard PostgreSQL cache
-      console.warn('⚠️  OS cache flush skipped (needs sudo)');
+      console.warn('⚠️ OS cache flush skipped');
     }
   } catch (error) {
     console.warn('⚠️  Cache flush warning:', error);
@@ -157,9 +179,9 @@ export function estimateJoules(
   cpuPercent: number,
   executionMs: number
 ): number {
-  const u        = cpuPercent / 100;
-  const deltaT   = executionMs / 1000;           // ms → seconds
-  const pActive  = P_IDLE_WATTS + (u * (P_MAX_WATTS - P_IDLE_WATTS));
+  const u = cpuPercent / 100;
+  const deltaT = executionMs / 1000;           // ms → seconds
+  const pActive = P_IDLE_WATTS + (u * (P_MAX_WATTS - P_IDLE_WATTS));
   return parseFloat((pActive * deltaT).toFixed(6));
 }
 
@@ -167,7 +189,7 @@ export function estimateJoules(
 export function validateWithRapl(
   estimatedJoules: number,
   raplBefore: number | null,
-  raplAfter:  number | null,
+  raplAfter: number | null,
   executionMs: number          // ← add this parameter
 ): { raplJoules: number | null; deviationPct: number | null } {
 
@@ -187,7 +209,7 @@ export function validateWithRapl(
     raplDelta = MAX_RAPL - raplBefore + raplAfter;
   }
 
-  const raplJoules   = parseFloat((raplDelta / 1_000_000).toFixed(6));
+  const raplJoules = parseFloat((raplDelta / 1_000_000).toFixed(6));
   const deviationPct = parseFloat(
     (Math.abs(estimatedJoules - raplJoules) / raplJoules * 100).toFixed(2)
   );
@@ -204,7 +226,7 @@ export function joulesToCO2(joules: number): number {
 // ── Main Measurement Function ─────────────────────────────────
 export async function measureQuery(
   queryFn: () => Promise<{ rows: any[]; sql: string }>,
-  params:  ExperimentParams
+  params: ExperimentParams
 ): Promise<EnergyReading> {
 
   // Handle cache state
@@ -222,8 +244,8 @@ export async function measureQuery(
 
   // ── Execute the query ──────────────────────────────────────
   const startTime = performance.now();
-  const result    = await queryFn();
-  const endTime   = performance.now();
+  const result = await queryFn();
+  const endTime = performance.now();
   // ──────────────────────────────────────────────────────────
 
   // Read RAPL after
@@ -233,12 +255,12 @@ export async function measureQuery(
   const cpuAfter = getCpuPercent();
 
   // Calculate metrics
-  const executionMs     = parseFloat((endTime - startTime).toFixed(3));
-  const cpuPercent      = parseFloat(
+  const executionMs = parseFloat((endTime - startTime).toFixed(3));
+  const cpuPercent = parseFloat(
     ((cpuBefore + cpuAfter) / 2).toFixed(2)
   );
-  const u               = cpuPercent / 100;
-  const pActiveWatts    = parseFloat(
+  const u = cpuPercent / 100;
+  const pActiveWatts = parseFloat(
     (P_IDLE_WATTS + (u * (P_MAX_WATTS - P_IDLE_WATTS))).toFixed(4)
   );
   const estimatedJoules = estimateJoules(cpuPercent, executionMs);
@@ -253,17 +275,17 @@ export async function measureQuery(
     pActiveWatts,
     estimatedJoules,
     raplJoules,
-    raplDeviationPct:  deviationPct,
+    raplDeviationPct: deviationPct,
     co2GramsPerQuery,
-    rowsReturned:      result.rows.length,
-    generatedSql:      result.sql,
+    rowsReturned: result.rows.length,
+    generatedSql: result.sql,
   };
 }
 
 // ── Log Result to Database ────────────────────────────────────
 export async function logResult(
-  params:   ExperimentParams,
-  reading:  EnergyReading,
+  params: ExperimentParams,
+  reading: EnergyReading,
   cacheHit: boolean = false
 ): Promise<void> {
 
